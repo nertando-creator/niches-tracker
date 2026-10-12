@@ -1,0 +1,117 @@
+/* Все цвета, размеры, отступы и слои проекта. В других файлах только var(--...). */
+:root {
+  color-scheme: dark;
+
+  /* Цвета */
+  --c-bg: #191919;
+  --c-bg-head: #141414;
+  --c-border: #2d2d2d;
+  --c-border-strong: #3a3a3a;
+  --c-text: #e8e8e6;
+  --c-muted: #6b6b6b;
+  --c-hover: #1f1f1f;
+  --c-accent: #4a9eff;
+  --c-on-accent: #0b1a2e;
+  --c-chip: #2d2d2d;
+  --c-error: #ff8a8a;
+  --c-stripe: rgba(255, 255, 255, 0.011);
+  --c-btn-hover: #363636;
+  --c-modal: #1e1e1e;
+  --c-overlay: rgba(0, 0, 0, 0.55);
+  --c-dot: #888;
+  --c-delta-up: #6ee09b;
+  --c-delta-down: #ff8a8a;
+  --c-delta-zero: #7eb8ff;
+  --shadow-modal: 0 24px 64px rgba(0, 0, 0, 0.55);
+
+  /* Цветные плашки: фон и текст */
+  --chip-blue-bg: #1e3a5f;
+  --chip-blue-fg: #7eb8ff;
+  --chip-green-bg: #1a3d2b;
+  --chip-green-fg: #6ee09b;
+  --chip-orange-bg: #3d2210;
+  --chip-orange-fg: #ffb07a;
+  --chip-purple-bg: #2e1f5e;
+  --chip-purple-fg: #c4b0ff;
+  --chip-pink-bg: #3d1530;
+  --chip-pink-fg: #ffaad4;
+  --chip-yellow-bg: #3d2f00;
+  --chip-yellow-fg: #ffe066;
+  --chip-red-bg: #3d1515;
+  --chip-red-fg: #ff8a8a;
+  --chip-teal-bg: #0d3330;
+  --chip-teal-fg: #5ef0d8;
+  --chip-cyan-bg: #0f3340;
+  --chip-cyan-fg: #6fd6f5;
+
+  /* Шрифт */
+  --font: 'Inter Variable', Inter, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --fs-head: 14px;
+  --fw-head: 600;
+  --fs-cell: 13px;
+  --fs-chip: 12px;
+  --fs-chip-more: 11px;
+  --fs-delta: 10px;
+  --fs-label: 11px;
+  --fs-small: 12px;
+  --fs-avatar: 11px;
+  --fs-title: 14px;
+
+  /* Размеры */
+  --bw: 1px;
+  --row-h: 38px;
+  --avatar: 20px;
+  --avatar-r: 3px;
+  --btn: 34px;
+  --btn-r: 8px;
+  --chip-pad-y: 2px;
+  --chip-pad-x: 7px;
+  --chip-r: 3px;
+  --chip-gap: 4px;
+  --chip-min: 28px;
+  --dot: 5px;
+  --dot-offset: 5px;
+  --table-r: 4px;
+  --head-pad-y: 14px;
+  --head-pad-x: 12px;
+  --cell-pad-x: 12px;
+  --resize-w: 8px;
+  --resize-line: 2px;
+  --drop-line: 2px;
+  --icon-gap: 8px;
+  --name-gap: 8px;
+  --subs-gap: 6px;
+
+  /* Отступы страницы */
+  --page-top: 16px;
+  --page-x: 40px;
+  --page-bottom: 12px;
+  --toolbar-gap: 12px;
+  --footer-h: 28px;
+
+  /* Окна */
+  --modal-w: 480px;
+  --modal-r: 12px;
+  --modal-pad: 20px;
+  --modal-head-pad-y: 16px;
+  --blur: 3px;
+  --card-w: 360px;
+  --card-w-wide: 480px;
+  --card-pad: 24px;
+  --field-h: 36px;
+  --field-r: 8px;
+  --small-btn-r: 6px;
+  --logs-w: 560px;
+  --logs-h: 340px;
+  --logs-gap: 8px;
+  --logs-r: 10px;
+  --logs-dot: 6px;
+  --outline: 2px;
+
+  /* Слои */
+  --z-pinned: 2;
+  --z-head: 3;
+  --z-corner: 5;
+  --z-logs: 20;
+  --z-modal: 30;
+}
