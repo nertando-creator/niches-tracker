@@ -1,7 +1,7 @@
 // Всё общение с Supabase живёт только в этом файле.
 import { createClient } from '@supabase/supabase-js'
 import { defaultColumns, normalizeColumns } from './columns.js'
-import { describeError, logError } from './logger.js'
+import { describeError, logError, maskSecrets } from './logger.js'
 
 const url = String(import.meta.env.VITE_SUPABASE_URL ?? '').trim()
 const key = String(import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY ?? '').trim()
@@ -129,17 +129,22 @@ export async function loadSettings() {
   return run(
     'settings',
     async () => {
-      const { data, error } = await client.from(SETTINGS_TABLE).select('columns_config, delta_visible').maybeSingle()
+      const { data, error } = await client.from(SETTINGS_TABLE).select('columns_config, delta_visible, youtube_api_key').maybeSingle()
       if (error) throw error
       if (data) {
-        return { columns: normalizeColumns(data.columns_config), deltaVisible: data.delta_visible !== false, created: false }
+        return {
+          columns: normalizeColumns(data.columns_config),
+          deltaVisible: data.delta_visible !== false,
+          youtubeKey: data.youtube_api_key || null,
+          created: false,
+        }
       }
       const columns = defaultColumns()
       const ins = await client
         .from(SETTINGS_TABLE)
         .insert({ user_id: currentUserId(), columns_config: columns, delta_visible: true })
       if (ins.error && ins.error.code !== '23505') throw ins.error
-      return { columns, deltaVisible: true, created: true }
+      return { columns, deltaVisible: true, youtubeKey: null, created: true }
     },
     'Не удалось загрузить настройки',
   )
@@ -178,4 +183,176 @@ export function saveSettingsOnClose(patch) {
   } catch {
     // вкладка закрывается, логировать некуда
   }
+}
+
+// Ключ YouTube сохраняем отдельным запросом, в лог идут только сообщение и код:
+// details ошибки Postgres может содержать всю строку, включая ключ (слой 3 защиты)
+export async function saveYoutubeKey(value) {
+  try {
+    const { error } = await client
+      .from(SETTINGS_TABLE)
+      .upsert({ user_id: currentUserId(), youtube_api_key: value, updated_at: new Date().toISOString() }, { onConflict: 'user_id' })
+    if (error) throw error
+  } catch (e) {
+    const text = maskSecrets(`Не удалось сохранить ключ API: ${e?.message ?? 'ошибка'}${e?.code ? ` (код ${e.code})` : ''}`)
+    logError('settings', text)
+    throw new Error(text) // в окно идёт только это: без details и строки целиком
+  }
+}
+
+// ---------- Справочники ----------
+export async function loadDictionaries() {
+  return run(
+    'data',
+    async () => {
+      const [n, c] = await Promise.all([
+        client.from('niches').select('id, name, color').order('sort_order', { ascending: true }),
+        client.from('comment_chips').select('id, name, color').order('sort_order', { ascending: true }),
+      ])
+      if (n.error) throw n.error
+      if (c.error) throw c.error
+      return { niches: n.data ?? [], chips: c.data ?? [] }
+    },
+    'Не удалось загрузить списки ниш и плашек',
+  )
+}
+
+// ---------- Каналы ----------
+const CHANNEL_FIELDS =
+  'id, youtube_channel_id, title, handle, avatar_url, url, subscribers, subscribers_prev, subscribers_hidden, note, added_at, channel_niches(niche_id), channel_comment_chips(chip_id)'
+
+function mapChannel(r) {
+  return {
+    id: r.id,
+    youtubeChannelId: r.youtube_channel_id,
+    title: r.title,
+    handle: r.handle,
+    url: r.url,
+    avatarUrl: r.avatar_url,
+    subscribers: r.subscribers,
+    subscribersPrev: r.subscribers_prev,
+    subscribersHidden: r.subscribers_hidden,
+    note: r.note,
+    addedAt: r.added_at,
+    nicheIds: (r.channel_niches ?? []).map((x) => x.niche_id),
+    chipIds: (r.channel_comment_chips ?? []).map((x) => x.chip_id),
+  }
+}
+
+// Новые сверху; связи с нишами и плашками приходят вместе с каналом
+export async function loadChannels() {
+  return run(
+    'channels',
+    async () => {
+      const { data, error } = await client.from('channels').select(CHANNEL_FIELDS).order('added_at', { ascending: false })
+      if (error) throw error
+      return (data ?? []).map(mapChannel)
+    },
+    'Не удалось загрузить каналы',
+  )
+}
+
+// Дубль (код 23505) пробрасываем без записи в «Логи»: это не сбой, а обычный ответ пользователю
+export async function insertChannel(ch) {
+  try {
+    const { data, error } = await client
+      .from('channels')
+      .insert({
+        youtube_channel_id: ch.youtubeChannelId,
+        title: ch.title,
+        handle: ch.handle,
+        avatar_url: ch.avatarUrl,
+        url: ch.url,
+        subscribers: ch.subscribers,
+        subscribers_at_add: ch.subscribers,
+        subscribers_prev: null,
+        subscribers_hidden: ch.subscribersHidden,
+      })
+      .select(CHANNEL_FIELDS)
+      .single()
+    if (error) throw error
+    return mapChannel(data)
+  } catch (e) {
+    if (e?.code !== '23505') logError('channels', `Не удалось сохранить канал: ${describeError(e)}`)
+    throw e
+  }
+}
+
+async function setLink(table, column, channelId, itemId, on) {
+  return run(
+    table,
+    async () => {
+      const t = client.from(table)
+      const { error } = on
+        ? await t.insert({ channel_id: channelId, [column]: itemId })
+        : await t.delete().eq('channel_id', channelId).eq(column, itemId)
+      if (error && error.code !== '23505') throw error
+    },
+    'Не удалось сохранить выбор, возвращаю как было',
+  )
+}
+export const setNicheLink = (channelId, nicheId, on) => setLink('channel_niches', 'niche_id', channelId, nicheId, on)
+export const setChipLink = (channelId, chipId, on) => setLink('channel_comment_chips', 'chip_id', channelId, chipId, on)
+
+export async function saveNote(channelId, note) {
+  return run(
+    'channels',
+    async () => {
+      const { error } = await client.from('channels').update({ note }).eq('id', channelId)
+      if (error) throw error
+    },
+    'Не удалось сохранить заметку',
+  )
+}
+
+export async function deleteChannel(channelId) {
+  return run(
+    'channels',
+    async () => {
+      const { error } = await client.from('channels').delete().eq('id', channelId)
+      if (error) throw error
+    },
+    'Не удалось удалить канал, возвращаю строку в таблицу',
+  )
+}
+
+// Удаление при закрытии вкладки: обычный запрос может не успеть, поэтому keepalive
+export function deleteChannelOnClose(channelId) {
+  try {
+    const token = session?.access_token
+    if (!token) return
+    fetch(`${url}/rest/v1/channels?id=eq.${encodeURIComponent(channelId)}`, {
+      method: 'DELETE',
+      keepalive: true,
+      headers: { apikey: key, Authorization: `Bearer ${token}` },
+    }).catch(() => {})
+  } catch {
+    // вкладка закрывается, логировать некуда
+  }
+}
+
+// ---------- Квота YouTube (quota_usage) ----------
+export async function loadQuota(day) {
+  return run(
+    'quota',
+    async () => {
+      const { data, error } = await client.from('quota_usage').select('units').eq('day_pacific', day).maybeSingle()
+      if (error) throw error
+      return data?.units ?? 0
+    },
+    'Не удалось загрузить счётчик квоты',
+  )
+}
+
+export async function saveQuota(day, units) {
+  return run(
+    'quota',
+    async () => {
+      const { error } = await client
+        .from('quota_usage')
+        .upsert({ user_id: currentUserId(), day_pacific: day, units }, { onConflict: 'user_id,day_pacific' })
+      if (error) throw error
+    },
+    'Не удалось сохранить счётчик квоты',
+  )
 }

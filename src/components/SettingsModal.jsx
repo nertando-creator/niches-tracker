@@ -1,8 +1,62 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { COLUMN_BY_KEY } from '../lib/columns.js'
-import { CloseIcon } from './icons.jsx'
+import { CloseIcon, EyeIcon, EyeOffIcon } from './icons.jsx'
 
-export default function SettingsModal({ columns, onToggle, onReset, onClose }) {
+// Секция ключа: поле всегда пустое, сам ключ обратно в интерфейс не выводится
+function KeySection({ hasKey, onSaveKey }) {
+  const [value, setValue] = useState('')
+  const [shown, setShown] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState(null) // { ok, text }
+
+  const save = async () => {
+    setBusy(true)
+    setMsg(null)
+    const clearing = !value.trim()
+    try {
+      await onSaveKey(value)
+      setValue('')
+      setMsg({ ok: true, text: clearing ? 'Ключ удалён.' : 'Ключ сохранён.' })
+    } catch (err) {
+      setMsg({ ok: false, text: err.message })
+    }
+    setBusy(false)
+  }
+
+  return (
+    <div className="key-section">
+      <div className="section-label">YouTube API ключ</div>
+      <div className={`key-status${hasKey ? ' is-set' : ''}`}>{hasKey ? 'Ключ задан' : 'Ключ не задан'}</div>
+      <div className="key-row">
+        <input
+          className="field key-field"
+          type={shown ? 'text' : 'password'}
+          name="youtube-key"
+          autoComplete="off"
+          spellCheck={false}
+          placeholder={hasKey ? 'Новый ключ' : 'Вставь ключ'}
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+        />
+        <button
+          type="button"
+          className="icon-btn key-eye"
+          title={shown ? 'Скрыть ключ' : 'Показать ключ'}
+          onClick={() => setShown((v) => !v)}
+        >
+          {shown ? <EyeOffIcon /> : <EyeIcon />}
+        </button>
+        <button type="button" className="small-btn key-save" onClick={save} disabled={busy || (!hasKey && !value.trim())}>
+          Сохранить
+        </button>
+      </div>
+      {hasKey && !value.trim() && <div className="key-hint">Пустое поле и «Сохранить» удалят ключ.</div>}
+      {msg && <div className={`key-msg${msg.ok ? '' : ' is-error key-error'}`}>{msg.text}</div>}
+    </div>
+  )
+}
+
+export default function SettingsModal({ columns, hasKey, onSaveKey, onToggle, onReset, onClose }) {
   const dialogRef = useRef(null)
 
   useEffect(() => {
@@ -42,6 +96,7 @@ export default function SettingsModal({ columns, onToggle, onReset, onClose }) {
           <button type="button" className="small-btn" onClick={onReset}>
             Сбросить колонки
           </button>
+          <KeySection hasKey={hasKey} onSaveKey={onSaveKey} />
         </div>
       </div>
     </div>

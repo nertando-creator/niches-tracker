@@ -19,6 +19,7 @@
   --c-modal: #1e1e1e;
   --c-overlay: rgba(0, 0, 0, 0.55);
   --c-dot: #888;
+  --c-cell-active: #232323;
   --c-delta-up: #6ee09b;
   --c-delta-down: #ff8a8a;
   --c-delta-zero: #7eb8ff;
@@ -108,10 +109,43 @@
   --logs-dot: 6px;
   --outline: 2px;
 
+  /* Окно «+» */
+  --add-w: 420px;
+  --add-pad: 24px;
+  --add-r: 8px;
+  --add-gap: 16px;
+
+  /* Поповер ниш и плашек */
+  --pop-w: 280px;
+  --pop-max-h: 320px;
+  --pop-r: 8px;
+  --pop-pad: 8px;
+  --pop-gap: 4px;
+  --pop-margin: 8px;
+  --pop-search-h: 30px;
+  --pop-item-pad: 6px;
+  --note-min-h: 72px;
+
+  /* Нижняя полоса */
+  --footer-gap: 16px;
+  --toast-gap: 6px;
+  --toast-pad-y: 2px;
+  --toast-pad-x: 8px;
+  --toast-r: 6px;
+  --key-gap: 8px;
+
   /* Слои */
   --z-pinned: 2;
   --z-head: 3;
   --z-corner: 5;
+  --z-pop: 15;
+
+  /* Прозрачность и межбуквенный интервал */
+  --o-drag: 0.45;
+  --o-disabled: 0.6;
+  --o-soft: 0.5;
+  --o-strong: 0.8;
+  --ls-label: 0.6px;
   --z-logs: 20;
   --z-modal: 30;
 }

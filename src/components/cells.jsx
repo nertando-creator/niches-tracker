@@ -1,4 +1,5 @@
 // Содержимое ячеек таблицы по ключу колонки.
+import { useState } from 'react'
 import { calcDelta, formatCount, formatDate, formatPercent, formatRelative } from '../lib/format.js'
 
 const MAX_COMMENT_CHIPS = 3
@@ -23,16 +24,36 @@ function Chips({ items, max }) {
   )
 }
 
+// Картинка канала; если адреса нет или она не загрузилась, цветной квадрат с первой буквой
+function Avatar({ row }) {
+  const [failed, setFailed] = useState(false)
+  if (row.avatarUrl && !failed) {
+    return (
+      <img
+        className="avatar avatar-img"
+        src={row.avatarUrl}
+        alt=""
+        loading="lazy"
+        referrerPolicy="no-referrer"
+        onError={() => setFailed(true)}
+      />
+    )
+  }
+  return (
+    <span className={`avatar tone-${row.avatarTone}`} aria-hidden="true">
+      {row.title.trim().charAt(0).toUpperCase()}
+    </span>
+  )
+}
+
 const CELLS = {
   name: (row) => (
-    <div className="name">
-      <span className={`avatar tone-${row.avatarTone}`} aria-hidden="true">
-        {row.title.trim().charAt(0).toUpperCase()}
-      </span>
+    <a className="name" href={row.url} target="_blank" rel="noopener noreferrer">
+      <Avatar key={row.avatarUrl ?? 'none'} row={row} />
       <span className="name-text" title={row.title}>
         {row.title}
       </span>
-    </div>
+    </a>
   ),
 
   niche: (row) => (row.niches.length ? <Chips items={row.niches} /> : null),

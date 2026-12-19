@@ -31,7 +31,19 @@ function makeColumnDef(key) {
   }
 }
 
-export default function ChannelsTable({ rows, columns, deltaVisible, onToggleDelta, onResize, onMove }) {
+export default function ChannelsTable({
+  rows,
+  columns,
+  deltaVisible,
+  emptyText,
+  activeCell,
+  onToggleDelta,
+  onResize,
+  onMove,
+  onCellClick,
+  onNameHover,
+  onBodyScroll,
+}) {
   const [sorting, setSorting] = useState([])
   const visible = useMemo(() => columns.filter((c) => c.visible), [columns])
   const keysSig = visible.map((c) => c.key).join(',')
@@ -62,7 +74,7 @@ export default function ChannelsTable({ rows, columns, deltaVisible, onToggleDel
   }, [])
   const sumW = visible.reduce((s, c) => s + c.width, 0)
   const tableW = Math.max(sumW, wrapW)
-  const widthByKey = Object.fromEntries(visible.map((c) => [c.key, c.width]))
+  const stretched = sumW <= wrapW // последняя колонка занимает свободное место
 
   // ---------- Растягивание колонки за правую границу заголовка ----------
   const startResize = (e, key) => {
@@ -104,19 +116,24 @@ export default function ChannelsTable({ rows, columns, deltaVisible, onToggleDel
     setTimeout(() => (suppressClick.current = false), 50)
     resetDrag()
   }
+  // Перед Name ничего ставить нельзя: на Name линия всегда справа
+  const sideFor = (e, key) => {
+    const rect = e.currentTarget.getBoundingClientRect()
+    return key === 'name' || e.clientX - rect.left >= rect.width / 2 ? 'after' : 'before'
+  }
   const onDragOver = (e, key) => {
     if (!dragKeyRef.current) return
     e.preventDefault()
     e.dataTransfer.dropEffect = 'move'
     if (key === dragKeyRef.current) return setOver(null)
-    const rect = e.currentTarget.getBoundingClientRect()
-    // Перед Name ничего ставить нельзя: на Name линия всегда справа
-    const side = key === 'name' || e.clientX - rect.left >= rect.width / 2 ? 'after' : 'before'
+    const side = sideFor(e, key)
     setOver((p) => (p && p.key === key && p.side === side ? p : { key, side }))
   }
-  const onDrop = (e) => {
+  // Позиция считается прямо из события drop, а не из state: быстрый бросок не промахнётся
+  const onDrop = (e, key) => {
     e.preventDefault()
-    if (dragKeyRef.current && over) onMove(dragKeyRef.current, over.key, over.side)
+    const from = dragKeyRef.current
+    if (from && from !== key) onMove(from, key, sideFor(e, key))
     resetDrag()
   }
 
@@ -126,6 +143,7 @@ export default function ChannelsTable({ rows, columns, deltaVisible, onToggleDel
     <div
       className="table-wrap"
       ref={wrapRef}
+      onScroll={onBodyScroll}
       onDragLeave={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget)) setOver(null)
       }}
@@ -138,11 +156,12 @@ export default function ChannelsTable({ rows, columns, deltaVisible, onToggleDel
         </colgroup>
         <thead>
           <tr>
-            {headers.map((h) => {
+            {headers.map((h, index) => {
               const key = h.column.id
               const def = COLUMN_BY_KEY[key]
               const sorted = h.column.getIsSorted()
               const canSort = h.column.getCanSort()
+              const hideResizer = index === headers.length - 1 && stretched
               const cls = [
                 'th',
                 key === 'name' && 'col-name',
@@ -158,7 +177,7 @@ export default function ChannelsTable({ rows, columns, deltaVisible, onToggleDel
                   className={cls}
                   aria-sort={sorted === 'asc' ? 'ascending' : sorted === 'desc' ? 'descending' : undefined}
                   onDragOver={(e) => onDragOver(e, key)}
-                  onDrop={onDrop}
+                  onDrop={(e) => onDrop(e, key)}
                 >
                   <div
                     className={`th-inner${canSort ? ' is-sortable' : ''}`}
@@ -186,7 +205,9 @@ export default function ChannelsTable({ rows, columns, deltaVisible, onToggleDel
                       </button>
                     )}
                   </div>
-                  <div className="resizer" onMouseDown={(e) => startResize(e, key)} onClick={(e) => e.stopPropagation()} />
+                  {!hideResizer && (
+                    <div className="resizer" onMouseDown={(e) => startResize(e, key)} onClick={(e) => e.stopPropagation()} />
+                  )}
                 </th>
               )
             })}
@@ -198,8 +219,16 @@ export default function ChannelsTable({ rows, columns, deltaVisible, onToggleDel
               {visible.map((c) => (
                 <td
                   key={c.key}
-                  className={`cell cell--${c.key}${c.key === 'name' ? ' col-name' : ''}`}
+                  className={`cell cell--${c.key}${c.key === 'name' ? ' col-name' : ''}${
+                    activeCell && activeCell.id === row.id && activeCell.key === c.key ? ' is-active' : ''
+                  }`}
                   title={cellTitle(c.key, row.original)}
+                  onClick={
+                    c.key === 'niche' || c.key === 'comment' ? (e) => onCellClick(c.key, row.id, e.currentTarget) : undefined
+                  }
+                  onMouseEnter={c.key === 'name' ? () => onNameHover(row.id) : undefined}
+                  onMouseMove={c.key === 'name' ? () => onNameHover(row.id) : undefined} // после удаления любое движение мыши снова «наводит» на строку под курсором
+                  onMouseLeave={c.key === 'name' ? () => onNameHover(null) : undefined}
                 >
                   {renderCell(c.key, row.original, { deltaVisible })}
                 </td>
@@ -208,7 +237,7 @@ export default function ChannelsTable({ rows, columns, deltaVisible, onToggleDel
           ))}
         </tbody>
       </table>
-      {rows.length === 0 && <div className="empty">Каналов пока нет, нажми +</div>}
+      {emptyText && <div className="empty">{emptyText}</div>}
     </div>
   )
 }

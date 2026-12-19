@@ -45,3 +45,21 @@ export function formatRelative(value, now = Date.now()) {
   const y = Math.floor(days / 365)
   return y === 1 ? '1 year ago' : `${y} years ago`
 }
+
+// 10000 -> «10 000» (обычный пробел)
+export function formatThousands(n) {
+  return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ' ')
+}
+
+// День квоты YouTube: строго по America/Los_Angeles, формат YYYY-MM-DD
+export function pacificDay(date = new Date()) {
+  return new Date(date).toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' })
+}
+
+// Цвет аватарки-заглушки по названию (одинаковый для одного канала)
+const TONES = ['blue', 'purple', 'green', 'orange', 'pink', 'yellow', 'red', 'teal', 'cyan']
+export function toneFor(text) {
+  let h = 0
+  for (const ch of String(text)) h = (h * 31 + ch.codePointAt(0)) >>> 0
+  return TONES[h % TONES.length]
+}

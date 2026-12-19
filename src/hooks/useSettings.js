@@ -1,13 +1,14 @@
 // Настройки колонок: загрузка до показа таблицы, сохранение в Supabase.
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { defaultColumns } from '../lib/columns.js'
-import { loadSettings, saveSettings, saveSettingsOnClose } from '../lib/db.js'
-import { logError, logInfo } from '../lib/logger.js'
+import { loadSettings, saveSettings, saveSettingsOnClose, saveYoutubeKey } from '../lib/db.js'
+import { logError, logInfo, setSecret } from '../lib/logger.js'
 
 const WIDTH_SAVE_DELAY = 800
 
 export function useSettings() {
   const [state, setState] = useState(null) // { columns, deltaVisible }
+  const [youtubeKey, setYoutubeKey] = useState(null)
   const stateRef = useRef(null)
   const pending = useRef(null)
   const timer = useRef(null)
@@ -23,6 +24,8 @@ export function useSettings() {
       .then((s) => {
         if (!alive) return
         if (s.created) logInfo('settings', 'Строка настроек создана при первом входе.')
+        setSecret('youtube', s.youtubeKey) // с этого момента ключ маскируется в «Логах»
+        setYoutubeKey(s.youtubeKey)
         commit({ columns: s.columns, deltaVisible: s.deltaVisible })
       })
       .catch(() => {
@@ -115,6 +118,15 @@ export function useSettings() {
     [apply],
   )
 
+  // Пустое значение стирает ключ (null). Ключ регистрируется в логгере до запроса
+  const saveKey = useCallback(async (value) => {
+    const v = String(value ?? '').trim() || null
+    if (v) setSecret('youtube', v)
+    await saveYoutubeKey(v)
+    if (!v) setSecret('youtube', null)
+    setYoutubeKey(v)
+  }, [])
+
   const resetColumns = useCallback(() => apply((cur) => ({ ...cur, columns: defaultColumns() }), 0), [apply])
   const toggleDelta = useCallback(() => apply((cur) => ({ ...cur, deltaVisible: !cur.deltaVisible }), 0), [apply])
 
@@ -122,6 +134,8 @@ export function useSettings() {
     ready: state !== null,
     columns: state?.columns ?? [],
     deltaVisible: state?.deltaVisible ?? true,
+    youtubeKey,
+    saveKey,
     setWidth,
     toggleVisible,
     moveColumn,

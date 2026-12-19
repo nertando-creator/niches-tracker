@@ -13,8 +13,29 @@ function emit() {
   listeners.forEach((fn) => fn())
 }
 
+// ---------- Защита секретов: маскируем до сохранения записи ----------
+const HIDDEN = '[скрыто]'
+const secrets = new Map()
+
+// Запоминает значение секрета (например, ключ YouTube) или забывает его, если value пусто
+export function setSecret(name, value) {
+  const v = String(value ?? '')
+  if (v.length >= 8) secrets.set(name, v)
+  else secrets.delete(name)
+}
+
+export function maskSecrets(text) {
+  let out = String(text)
+  for (const v of secrets.values()) {
+    out = out.split(v).join(HIDDEN)
+    const enc = encodeURIComponent(v)
+    if (enc !== v) out = out.split(enc).join(HIDDEN)
+  }
+  return out.replace(/(key=)[^\s&"'<>]+/gi, '$1' + HIDDEN).replace(/AIza[0-9A-Za-z_-]{16,}/g, HIDDEN)
+}
+
 export function log(level, where, text) {
-  entries = [...entries, { id: ++seq, ts: Date.now(), level, where, text: String(text) }].slice(-MAX_ENTRIES)
+  entries = [...entries, { id: ++seq, ts: Date.now(), level, where, text: maskSecrets(text) }].slice(-MAX_ENTRIES)
   if (level === 'error') unread += 1
   emit()
 }

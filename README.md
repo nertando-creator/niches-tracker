@@ -15,6 +15,6 @@
 
 - `src/components` — экраны и части интерфейса
 - `src/hooks` — загрузка и сохранение настроек
-- `src/lib` — Supabase (`db.js`), логи, форматирование, колонки, демо-данные
+- `src/lib` — Supabase (`db.js`), YouTube API (`youtube.js`), логи, форматирование, колонки
 - `src/styles` — `tokens.css` (все цвета и размеры) и `app.css`
 - `supabase` — `schema.sql` для SQL Editor

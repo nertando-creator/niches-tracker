@@ -1,15 +1,16 @@
--- Niches Tracker v1.0: схема базы.
+-- Niches Tracker v2.0: схема базы.
 -- Запускать в Supabase -> SQL Editor ПОСЛЕ создания пользователя (Authentication -> Users),
 -- иначе стартовые списки ниш и плашек не создадутся. Скрипт можно запускать повторно.
--- Примечание: channels.channel_id это ID канала на YouTube (текст),
+-- Примечание: channels.youtube_channel_id это ID канала на YouTube (текст),
 -- а channel_id в остальных таблицах это channels.id (uuid).
+-- Уже созданную базу обновляй патчем v2.0 (ALTER), а не этим файлом целиком.
 
 -- ---------- Таблицы ----------
 
 create table if not exists public.channels (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null default auth.uid() references auth.users (id) on delete cascade,
-  channel_id text not null,
+  youtube_channel_id text not null,
   title text not null,
   handle text,
   avatar_url text,
@@ -20,7 +21,7 @@ create table if not exists public.channels (
   subscribers_hidden boolean not null default false,
   note text,
   added_at timestamptz not null default now(),
-  unique (user_id, channel_id)
+  unique (user_id, youtube_channel_id)
 );
 
 create table if not exists public.channel_metrics (
@@ -28,6 +29,7 @@ create table if not exists public.channel_metrics (
   format text not null check (format in ('long', 'shorts')),
   user_id uuid not null default auth.uid() references auth.users (id) on delete cascade,
   er numeric,
+  er_reason text,
   videos_counted integer,
   views_subs numeric,
   last_upload_at timestamptz,
