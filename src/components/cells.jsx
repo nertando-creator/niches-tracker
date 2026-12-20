@@ -1,6 +1,6 @@
 // Содержимое ячеек таблицы по ключу колонки.
 import { useState } from 'react'
-import { calcDelta, formatCount, formatDate, formatPercent, formatRelative } from '../lib/format.js'
+import { calcDelta, formatCount, formatDate, formatPercent, formatRelative, formatViewsSubs } from '../lib/format.js'
 
 const MAX_COMMENT_CHIPS = 3
 const Dash = ({ title }) => (
@@ -80,18 +80,25 @@ const CELLS = {
     )
   },
 
-  views_subs: (row) => (row.viewsSubs == null ? <Dash /> : <span className="num">{formatPercent(row.viewsSubs)}</span>),
+  views_subs: (row) =>
+    row.viewsSubs == null ? (
+      <Dash title={row.viewsSubsTip} />
+    ) : (
+      <span className="num" title={row.viewsSubsTip}>
+        {formatViewsSubs(row.viewsSubs)}
+      </span>
+    ),
 
   last_upload: (row) =>
     row.lastUpload ? (
       <span title={formatDate(row.lastUpload)}>{formatRelative(row.lastUpload)}</span>
     ) : (
-      <Dash />
+      <Dash title={row.dashTip} />
     ),
 
   date: (row) => {
     const f = row.firstVideo
-    if (!f?.date) return <Dash />
+    if (!f?.date) return <Dash title={row.dashTip} />
     return (
       <span className="num" title={f.capped ? 'канал старше, показаны последние 500 видео' : undefined}>
         {f.capped ? '<' : ''}

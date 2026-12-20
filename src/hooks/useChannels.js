@@ -9,9 +9,10 @@ import {
   saveNote,
   setChipLink,
   setNicheLink,
+  upsertChannelMetrics,
 } from '../lib/db.js'
-import { logInfo } from '../lib/logger.js'
-import { fetchChannel, parseChannelInput } from '../lib/youtube.js'
+import { describeError, logError, logInfo } from '../lib/logger.js'
+import { fetchChannel, fetchChannelMetrics, parseChannelInput, YouTubeError } from '../lib/youtube.js'
 
 export const UNDO_MS = 3000
 const NOTE_SAVE_DELAY = 500
@@ -56,7 +57,7 @@ export function useChannels({ apiKey, onQuota }) {
 
   // ---------- Добавление ----------
   const addChannel = useCallback(
-    async (input) => {
+    async (input, onStep) => {
       const parsed = parseChannelInput(input)
       if (parsed.error) throw new Error(parsed.error)
       if (!apiKey) {
@@ -75,9 +76,9 @@ export function useChannels({ apiKey, onQuota }) {
         throw new Error(DUPLICATE)
       }
 
+      let row
       try {
-        const row = await insertChannel(ch)
-        setRows((rs) => insertSorted(rs, row))
+        row = await insertChannel(ch) // канал сохраняется сразу, до шага с видео
       } catch (e) {
         if (e?.code === '23505') {
           logInfo('channels', 'Дубль: канал уже есть в таблице (код 23505 от Supabase)')
@@ -85,6 +86,18 @@ export function useChannels({ apiKey, onQuota }) {
         }
         throw new Error('Не удалось сохранить канал в базе. Подробности в «Логах».')
       }
+
+      // Метрики: при любой ошибке канал остаётся в базе и в таблице, а метрики показываются как «—»
+      onStep?.('metrics')
+      try {
+        const metrics = await fetchChannelMetrics(ch, apiKey, { onQuota })
+        await upsertChannelMetrics(row.id, metrics)
+        row = { ...row, metrics }
+      } catch (e) {
+        logError('metrics', `Метрики канала «${ch.title}» не загружены: ${e instanceof YouTubeError ? e.message : describeError(e)}`)
+        row = { ...row, metricsError: true }
+      }
+      setRows((rs) => insertSorted(rs, row))
     },
     [apiKey, onQuota, setRows],
   )

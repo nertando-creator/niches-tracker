@@ -10,6 +10,7 @@ import { useChannels } from '../hooks/useChannels.js'
 import { useQuota } from '../hooks/useQuota.js'
 import { useSettings } from '../hooks/useSettings.js'
 import { toneFor } from '../lib/format.js'
+import { rowMetrics } from '../lib/metrics.js'
 
 const isTyping = (el) => !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable)
 
@@ -33,11 +34,7 @@ export default function Workspace() {
         chips: chips.filter((n) => c.chipIds.includes(n.id)),
         hasNote: !!c.note?.trim(),
         avatarTone: toneFor(c.title),
-        // метрики появятся в итерации 3
-        er: null,
-        viewsSubs: null,
-        lastUpload: null,
-        firstVideo: null,
+        ...rowMetrics(c), // er, viewsSubs, lastUpload, firstVideo и подсказки
       })),
     [channels, niches, chips],
   )

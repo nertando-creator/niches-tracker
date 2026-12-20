@@ -1,7 +1,7 @@
 // Весь YouTube API живёт только в этом файле.
 // Ключ уходит в запрос, но никогда не попадает в текст ошибок: сообщения собираются
 // из HTTP-статуса, причины из ответа Google и названия метода (слой 1 защиты ключа).
-import { logError } from './logger.js'
+import { logError, logInfo } from './logger.js'
 
 const API_BASE = 'https://www.googleapis.com/youtube/v3'
 const ID_RE = /^UC[\w-]{22}$/
@@ -99,7 +99,7 @@ function httpError(method, status, body) {
 
 // method: «ресурс.действие» для логов (channels.list); в адрес идёт только ресурс (/channels).
 // onQuota(1) вызывается, когда YouTube ответил HTTP 200
-async function ytCall(method, params, apiKey, onQuota) {
+async function ytCall(method, params, apiKey, onQuota, { notFoundOk = false } = {}) {
   const qs = new URLSearchParams({ ...params, key: apiKey })
   let res
   try {
@@ -107,6 +107,7 @@ async function ytCall(method, params, apiKey, onQuota) {
   } catch {
     throw fail('Нет связи с YouTube. Проверь интернет и попробуй ещё раз.', `${method}: сеть недоступна`)
   }
+  if (notFoundOk && res.status === 404) return null // плейлиста нет: это не сбой, решает вызывающий
   if (res.ok) onQuota?.(1)
   let body = null
   try {
@@ -143,5 +144,118 @@ export async function fetchChannel(parsed, apiKey, { onQuota } = {}) {
       : `https://www.youtube.com/channel/${item.id}`,
     subscribersHidden: hidden,
     subscribers: hidden || st.subscriberCount == null ? null : Number(st.subscriberCount),
+  }
+}
+
+// ---------- Метрики по длинным видео (плейлист UULF) ----------
+const PLAYLIST_PAGES_MAX = 10 // 10 страниц по 50 = 500 видео
+const VIDEOS_FOR_STATS = 10
+
+const emptyMetrics = (reason) => ({
+  videosCounted: 0,
+  er: null,
+  erReason: reason,
+  viewsSubs: null,
+  lastUploadAt: null,
+  firstVideoAt: null,
+  firstVideoCapped: false,
+})
+
+const has = (v) => v !== undefined && v !== null
+
+// Чистая функция: метрики по уже отобранным вышедшим длинным видео (новые первыми).
+// video: { publishedAt, statistics: { viewCount, likeCount, commentCount } }
+export function computeMetrics(selected, subscribers, subscribersHidden) {
+  const total = selected.length
+  const out = { videosCounted: total, er: null, erReason: null, viewsSubs: null, lastUploadAt: selected[0]?.publishedAt ?? null }
+
+  if (subscribersHidden === true || subscribers == null) return { ...out, erReason: 'подписчики скрыты' }
+  if (subscribers <= 0) return { ...out, erReason: '0 подписчиков' }
+
+  // Views/Subs: средние просмотры по всем видео, у которых есть viewCount
+  const views = selected.map((v) => v.statistics?.viewCount).filter(has).map(Number)
+  if (views.length) out.viewsSubs = (views.reduce((a, b) => a + b, 0) / views.length / subscribers) * 100
+
+  // ER: видео без likeCount (лайки скрыты) исключаем; без commentCount (комментарии отключены) считаем с 0
+  const valid = selected.filter((v) => has(v.statistics?.likeCount))
+  const validCount = valid.length
+  const hiddenLikes = total - validCount
+  const noComments = valid.filter((v) => !has(v.statistics?.commentCount)).length
+  const likesReason = validCount === 0 ? `лайки скрыты у всех ${total} видео` : `лайки скрыты у ${hiddenLikes} из ${total} видео`
+
+  if (total >= 5 && validCount < 5) return { ...out, erReason: likesReason }
+  if (total < 5 && (validCount === 0 || hiddenLikes > total / 2)) return { ...out, erReason: likesReason }
+
+  const sum = valid.reduce((s, v) => s + Number(v.statistics.likeCount) + (has(v.statistics.commentCount) ? Number(v.statistics.commentCount) : 0), 0)
+  out.er = (sum / (subscribers * validCount)) * 100
+
+  if (total < 10 || hiddenLikes > 0 || noComments > 0) {
+    const parts = []
+    if (total < 10) parts.push(`на канале всего ${total} ${total === 1 ? 'длинное видео' : 'длинных видео'}`)
+    if (hiddenLikes > 0) parts.push(`учтено ${validCount} из ${total} видео (у ${hiddenLikes} скрыты лайки)`)
+    if (noComments > 0) {
+      parts.push(
+        noComments === validCount
+          ? `комментарии отключены у ${noComments} из ${validCount} видео, посчитано по лайкам`
+          : `комментарии отключены у ${noComments} из ${validCount} видео (считаем как 0)`,
+      )
+    }
+    out.erReason = parts.join('; ')
+  }
+  return out
+}
+
+// channel: { youtubeChannelId, subscribers, subscribersHidden }. Только UULF, запасного пути нет.
+// Порядок запросов: первая страница -> videos.list -> (если есть что считать) остальные страницы ради даты первого видео.
+export async function fetchChannelMetrics(channel, apiKey, { onQuota } = {}) {
+  const playlistId = 'UULF' + channel.youtubeChannelId.slice(2)
+  const base = { part: 'contentDetails', playlistId, maxResults: '50' }
+  const toItem = (it) => ({ id: it.contentDetails?.videoId, publishedAt: it.contentDetails?.videoPublishedAt ?? null })
+
+  const first = await ytCall('playlistItems.list', base, apiKey, onQuota, { notFoundOk: true })
+  const firstItems = (first?.items ?? []).map(toItem)
+  if (!first || firstItems.length === 0) {
+    logInfo('youtube', 'playlistItems.list: у канала нет длинных видео (плейлист UULF не найден или пуст)')
+    return emptyMetrics('нет длинных видео')
+  }
+
+  // Подробности по видео первой страницы (до 50 за один запрос)
+  const ids = firstItems.map((i) => i.id).filter(Boolean)
+  const vBody = await ytCall('videos.list', { part: 'snippet,statistics', id: ids.join(',') }, apiKey, onQuota)
+  const byId = new Map((vBody.items ?? []).map((v) => [v.id, v]))
+  const released = [] // вышедшие длинные видео в порядке плейлиста
+  const skipped = new Set() // приватные, удалённые, премьеры и стримы
+  for (const it of firstItems) {
+    const v = byId.get(it.id)
+    const live = v?.snippet?.liveBroadcastContent
+    if (!v || live === 'upcoming' || live === 'live') skipped.add(it.id)
+    else released.push({ publishedAt: it.publishedAt ?? v.snippet?.publishedAt ?? null, statistics: v.statistics ?? {} })
+  }
+  const selected = released
+    .map((v, i) => ({ v, i }))
+    .sort((a, b) => (Date.parse(b.v.publishedAt) || 0) - (Date.parse(a.v.publishedAt) || 0) || a.i - b.i)
+    .map((x) => x.v)
+    .slice(0, VIDEOS_FOR_STATS)
+  if (selected.length === 0) {
+    logInfo('youtube', 'videos.list: среди видео канала нет вышедших длинных (премьеры, стримы или недоступные)')
+    return emptyMetrics('нет вышедших длинных видео')
+  }
+
+  // Дата первого видео: листаем плейлист до 10 страниц (500 видео)
+  const dates = firstItems.filter((i) => !skipped.has(i.id) && i.publishedAt).map((i) => i.publishedAt)
+  let token = first.nextPageToken
+  let pages = 1
+  while (token && pages < PLAYLIST_PAGES_MAX) {
+    const page = await ytCall('playlistItems.list', { ...base, pageToken: token }, apiKey, onQuota)
+    pages += 1
+    for (const it of (page.items ?? []).map(toItem)) if (it.publishedAt) dates.push(it.publishedAt)
+    token = page.nextPageToken
+  }
+  const firstVideoAt = dates.length ? dates.reduce((a, b) => (Date.parse(b) < Date.parse(a) ? b : a)) : null
+
+  return {
+    ...computeMetrics(selected, channel.subscribers, channel.subscribersHidden),
+    firstVideoAt,
+    firstVideoCapped: Boolean(token),
   }
 }

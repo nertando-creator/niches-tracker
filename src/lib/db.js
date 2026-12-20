@@ -219,7 +219,25 @@ export async function loadDictionaries() {
 
 // ---------- Каналы ----------
 const CHANNEL_FIELDS =
-  'id, youtube_channel_id, title, handle, avatar_url, url, subscribers, subscribers_prev, subscribers_hidden, note, added_at, channel_niches(niche_id), channel_comment_chips(chip_id)'
+  'id, youtube_channel_id, title, handle, avatar_url, url, subscribers, subscribers_prev, subscribers_hidden, note, added_at, channel_niches(niche_id), channel_comment_chips(chip_id), channel_metrics(format, er, er_reason, videos_counted, views_subs, last_upload_at, first_video_at, first_video_capped)'
+
+const num = (v) => (v == null ? null : Number(v))
+
+// Метрики формата long (Shorts в БД заложены, но пока не считаются)
+function mapMetrics(rel) {
+  const list = Array.isArray(rel) ? rel : rel ? [rel] : []
+  const m = list.find((x) => x.format === 'long')
+  if (!m) return null
+  return {
+    er: num(m.er),
+    erReason: m.er_reason ?? null,
+    videosCounted: m.videos_counted ?? null,
+    viewsSubs: num(m.views_subs),
+    lastUploadAt: m.last_upload_at ?? null,
+    firstVideoAt: m.first_video_at ?? null,
+    firstVideoCapped: m.first_video_capped === true,
+  }
+}
 
 function mapChannel(r) {
   return {
@@ -234,6 +252,7 @@ function mapChannel(r) {
     subscribersHidden: r.subscribers_hidden,
     note: r.note,
     addedAt: r.added_at,
+    metrics: mapMetrics(r.channel_metrics),
     nicheIds: (r.channel_niches ?? []).map((x) => x.niche_id),
     chipIds: (r.channel_comment_chips ?? []).map((x) => x.chip_id),
   }
@@ -276,6 +295,33 @@ export async function insertChannel(ch) {
     if (e?.code !== '23505') logError('channels', `Не удалось сохранить канал: ${describeError(e)}`)
     throw e
   }
+}
+
+// Метрики канала (format = 'long'): запись или обновление
+export async function upsertChannelMetrics(channelId, m) {
+  return run(
+    'metrics',
+    async () => {
+      const { error } = await client.from('channel_metrics').upsert(
+        {
+          channel_id: channelId,
+          format: 'long',
+          user_id: currentUserId(),
+          er: m.er,
+          er_reason: m.erReason,
+          videos_counted: m.videosCounted,
+          views_subs: m.viewsSubs,
+          last_upload_at: m.lastUploadAt,
+          first_video_at: m.firstVideoAt,
+          first_video_capped: m.firstVideoCapped,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'channel_id,format' },
+      )
+      if (error) throw error
+    },
+    'Не удалось сохранить метрики',
+  )
 }
 
 async function setLink(table, column, channelId, itemId, on) {

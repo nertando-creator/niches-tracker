@@ -5,6 +5,7 @@ import { CloseIcon } from './icons.jsx'
 export default function AddChannelModal({ onAdd, onClose }) {
   const [value, setValue] = useState('')
   const [busy, setBusy] = useState(false)
+  const [step, setStep] = useState('find') // find | metrics
   const [error, setError] = useState('')
 
   useEffect(() => {
@@ -17,9 +18,10 @@ export default function AddChannelModal({ onAdd, onClose }) {
     e.preventDefault()
     if (busy) return
     setBusy(true)
+    setStep('find')
     setError('')
     try {
-      await onAdd(value)
+      await onAdd(value, setStep)
       onClose()
     } catch (err) {
       setError(err.message)
@@ -54,7 +56,7 @@ export default function AddChannelModal({ onAdd, onClose }) {
             autoFocus
           />
           <button type="submit" className="primary-btn add-btn" disabled={busy}>
-            {busy ? 'Ищем…' : 'Добавить'}
+            {busy ? (step === 'metrics' ? 'Считаем метрики…' : 'Ищем канал…') : 'Добавить'}
           </button>
         </div>
         {error && (

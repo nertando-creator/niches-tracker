@@ -18,6 +18,13 @@ export function formatPercent(v) {
   return v.toFixed(1) + '%'
 }
 
+// Views/Subs: < 100% с одним знаком (42.5%), 100-999% целое (450%), от 1000% компактно (1.5K%, 12K%)
+export function formatViewsSubs(v) {
+  if (Math.round(v * 10) / 10 < 100) return v.toFixed(1) + '%'
+  const n = Math.round(v)
+  return (n < 1000 ? String(n) : formatCount(n)) + '%'
+}
+
 // Изменение подписчиков: +1.2K (+2.3%), −300 (−0.4%), ±0
 export function calcDelta(subs, prev) {
   if (subs == null || prev == null) return null
