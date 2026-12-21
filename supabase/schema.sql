@@ -19,10 +19,14 @@ create table if not exists public.channels (
   subscribers_at_add bigint,
   subscribers_prev bigint,
   subscribers_hidden boolean not null default false,
+  is_unavailable boolean not null default false,
   note text,
   added_at timestamptz not null default now(),
   unique (user_id, youtube_channel_id)
 );
+
+-- v4.0: пометка каналов, пропавших с YouTube (для базы, созданной раньше)
+alter table public.channels add column if not exists is_unavailable boolean not null default false;
 
 create table if not exists public.channel_metrics (
   channel_id uuid not null references public.channels (id) on delete cascade,

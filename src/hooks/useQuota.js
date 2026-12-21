@@ -8,7 +8,8 @@ export const QUOTA_LIMIT = 10000
 export function useQuota() {
   const [state, setState] = useState(null) // { day, units }
   const ref = useRef(null)
-  const queue = useRef(Promise.resolve())
+  const saving = useRef(false)
+  const dirty = useRef(false)
 
   useEffect(() => {
     let alive = true
@@ -38,8 +39,23 @@ export function useQuota() {
     const next = { day, units: (cur.day === day ? cur.units : 0) + n }
     ref.current = next
     setState(next)
-    // Записываем по очереди, чтобы значения не обгоняли друг друга
-    queue.current = queue.current.then(() => saveQuota(next.day, next.units)).catch(() => {})
+    // Пишем одним запросом за раз, всегда последнее значение: при обновлении сотен каналов это не сотни запросов
+    dirty.current = true
+    if (saving.current) return
+    saving.current = true
+    ;(async () => {
+      try {
+        while (dirty.current) {
+          dirty.current = false
+          const cur = ref.current
+          await saveQuota(cur.day, cur.units)
+        }
+      } catch {
+        // ошибку уже записал db.js
+      } finally {
+        saving.current = false
+      }
+    })()
   }, [])
 
   return { ready: state !== null, units: state && state.day === pacificDay() ? state.units : 0, add }

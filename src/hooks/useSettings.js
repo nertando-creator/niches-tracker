@@ -1,7 +1,7 @@
 // Настройки колонок: загрузка до показа таблицы, сохранение в Supabase.
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { defaultColumns } from '../lib/columns.js'
-import { loadSettings, saveSettings, saveSettingsOnClose, saveYoutubeKey } from '../lib/db.js'
+import { loadSettings, saveLastRefresh, saveSettings, saveSettingsOnClose, saveYoutubeKey } from '../lib/db.js'
 import { logError, logInfo, setSecret } from '../lib/logger.js'
 
 const WIDTH_SAVE_DELAY = 800
@@ -9,6 +9,7 @@ const WIDTH_SAVE_DELAY = 800
 export function useSettings() {
   const [state, setState] = useState(null) // { columns, deltaVisible }
   const [youtubeKey, setYoutubeKey] = useState(null)
+  const [lastRefreshAt, setLastRefreshAt] = useState(null)
   const stateRef = useRef(null)
   const pending = useRef(null)
   const timer = useRef(null)
@@ -26,6 +27,7 @@ export function useSettings() {
         if (s.created) logInfo('settings', 'Строка настроек создана при первом входе.')
         setSecret('youtube', s.youtubeKey) // с этого момента ключ маскируется в «Логах»
         setYoutubeKey(s.youtubeKey)
+        setLastRefreshAt(s.lastRefreshAt ?? null)
         commit({ columns: s.columns, deltaVisible: s.deltaVisible })
       })
       .catch(() => {
@@ -136,6 +138,16 @@ export function useSettings() {
     deltaVisible: state?.deltaVisible ?? true,
     youtubeKey,
     saveKey,
+    lastRefreshAt,
+    // Время успешного обновления: блокирует кнопку на 12 часов, запись ошибки уже в «Логах»
+    markRefreshed: async (iso) => {
+      setLastRefreshAt(iso)
+      try {
+        await saveLastRefresh(iso)
+      } catch {
+        // уже в «Логах»
+      }
+    },
     setWidth,
     toggleVisible,
     moveColumn,

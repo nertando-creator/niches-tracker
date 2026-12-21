@@ -16,14 +16,14 @@ async function copyText(text) {
 }
 
 export default function LogsPanel() {
-  const { entries, unread } = useLogs()
+  const { entries, unread, unreadWarn } = useLogs()
   const [open, setOpen] = useState(false)
   const [copied, setCopied] = useState(false)
   const listRef = useRef(null)
 
   useEffect(() => {
-    if (open && unread) markRead()
-  }, [open, unread])
+    if (open && (unread || unreadWarn)) markRead()
+  }, [open, unread, unreadWarn])
 
   useEffect(() => {
     if (open && listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight
@@ -72,7 +72,11 @@ export default function LogsPanel() {
       )}
       <button type="button" className="logs-btn" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
         Логи
-        {unread > 0 && <span className="logs-dot" aria-label="есть ошибки" />}
+        {unread > 0 ? (
+          <span className="logs-dot" aria-label="есть ошибки" />
+        ) : (
+          unreadWarn > 0 && <span className="logs-dot logs-dot--warn" aria-label="есть предупреждения" />
+        )}
       </button>
     </>
   )

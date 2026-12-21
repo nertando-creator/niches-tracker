@@ -1,8 +1,19 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { getCoreRowModel, getSortedRowModel, useReactTable } from '@tanstack/react-table'
 import { COLUMN_BY_KEY } from '../lib/columns.js'
 import { cellTitle, renderCell } from './cells.jsx'
 import { EyeIcon, EyeOffIcon, SortArrow } from './icons.jsx'
+
+// ---------- Окно отрисовки для длинных таблиц ----------
+// До VIRTUAL_MIN строк рисуем все. Больше: в DOM только видимые строки и запас, остальное занимают распорки.
+// Высота строки фиксирована (--row-h), поэтому окно считается без измерений.
+const VIRTUAL_MIN = 120
+const OVERSCAN = 12 // запас строк сверху и снизу
+const SCROLL_STEP = 6 // окно пересчитываем не чаще, чем раз в 6 строк прокрутки
+const cssRowHeight = () => {
+  const v = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--row-h'))
+  return v > 0 ? v : 38
+}
 
 // ---------- Сортировка: значения для сравнения ----------
 // undefined = «пусто», такие строки всегда внизу (sortUndefined: 'last')
@@ -30,6 +41,35 @@ function makeColumnDef(key) {
       key === 'name' ? (a, b, id) => collator.compare(a.getValue(id), b.getValue(id)) : 'basic',
   }
 }
+
+// Распорка вместо строк, которых нет в DOM: держит высоту и положение полосы прокрутки
+const SpacerRow = ({ height, cols }) => (
+  <tr className="spacer-row" aria-hidden="true">
+    <td colSpan={cols} style={{ height }} />
+  </tr>
+)
+
+// Строка тела. memo: при растягивании колонок, сортировке, тиках обновления и смене квоты
+// перерисовываются только те строки, у которых изменились данные (ширины живут в colgroup)
+const BodyRow = memo(function BodyRow({ row, odd, keysSig, deltaVisible, activeKey, onCellClick, onNameHover }) {
+  return (
+    <tr className={odd ? 'is-odd' : undefined}>
+      {keysSig.split(',').map((key) => (
+        <td
+          key={key}
+          className={`cell cell--${key}${key === 'name' ? ' col-name' : ''}${activeKey === key ? ' is-active' : ''}`}
+          title={cellTitle(key, row)}
+          onClick={key === 'niche' || key === 'comment' ? (e) => onCellClick(key, row.id, e.currentTarget) : undefined}
+          onMouseEnter={key === 'name' ? () => onNameHover(row.id) : undefined}
+          onMouseMove={key === 'name' ? () => onNameHover(row.id) : undefined} // после удаления любое движение мыши снова «наводит» на строку под курсором
+          onMouseLeave={key === 'name' ? () => onNameHover(null) : undefined}
+        >
+          {renderCell(key, row, { deltaVisible })}
+        </td>
+      ))}
+    </tr>
+  )
+})
 
 export default function ChannelsTable({
   rows,
@@ -64,9 +104,15 @@ export default function ChannelsTable({
   // ---------- Ширина: последняя колонка занимает свободное место ----------
   const wrapRef = useRef(null)
   const [wrapW, setWrapW] = useState(0)
+  const [wrapH, setWrapH] = useState(0)
+  const [rowH] = useState(cssRowHeight)
+  const [scrollTop, setScrollTop] = useState(0) // округлено до SCROLL_STEP строк
   useLayoutEffect(() => {
     const el = wrapRef.current
-    const update = () => setWrapW(el.clientWidth)
+    const update = () => {
+      setWrapW(el.clientWidth)
+      setWrapH(el.clientHeight)
+    }
     const ro = new ResizeObserver(update)
     ro.observe(el)
     update()
@@ -139,11 +185,22 @@ export default function ChannelsTable({
 
   const headers = table.getHeaderGroups()[0].headers
 
+  // Какие строки сейчас в DOM
+  const allRows = table.getRowModel().rows
+  const windowed = allRows.length > VIRTUAL_MIN && wrapH > 0
+  const start = windowed ? Math.min(Math.max(0, Math.floor(scrollTop / rowH) - OVERSCAN), allRows.length) : 0
+  const end = windowed ? Math.min(allRows.length, Math.ceil((scrollTop + wrapH) / rowH) + OVERSCAN + SCROLL_STEP) : allRows.length
+
   return (
     <div
       className="table-wrap"
       ref={wrapRef}
-      onScroll={onBodyScroll}
+      onScroll={(e) => {
+        onBodyScroll()
+        const step = rowH * SCROLL_STEP
+        const st = Math.floor(e.currentTarget.scrollTop / step) * step
+        setScrollTop((prev) => (prev === st ? prev : st))
+      }}
       onDragLeave={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget)) setOver(null)
       }}
@@ -214,27 +271,20 @@ export default function ChannelsTable({
           </tr>
         </thead>
         <tbody>
-          {table.getRowModel().rows.map((row) => (
-            <tr key={row.id}>
-              {visible.map((c) => (
-                <td
-                  key={c.key}
-                  className={`cell cell--${c.key}${c.key === 'name' ? ' col-name' : ''}${
-                    activeCell && activeCell.id === row.id && activeCell.key === c.key ? ' is-active' : ''
-                  }`}
-                  title={cellTitle(c.key, row.original)}
-                  onClick={
-                    c.key === 'niche' || c.key === 'comment' ? (e) => onCellClick(c.key, row.id, e.currentTarget) : undefined
-                  }
-                  onMouseEnter={c.key === 'name' ? () => onNameHover(row.id) : undefined}
-                  onMouseMove={c.key === 'name' ? () => onNameHover(row.id) : undefined} // после удаления любое движение мыши снова «наводит» на строку под курсором
-                  onMouseLeave={c.key === 'name' ? () => onNameHover(null) : undefined}
-                >
-                  {renderCell(c.key, row.original, { deltaVisible })}
-                </td>
-              ))}
-            </tr>
+          {start > 0 && <SpacerRow height={start * rowH} cols={visible.length} />}
+          {allRows.slice(start, end).map((row, i) => (
+            <BodyRow
+              key={row.id}
+              row={row.original}
+              odd={(start + i) % 2 === 0}
+              keysSig={keysSig}
+              deltaVisible={deltaVisible}
+              activeKey={activeCell && activeCell.id === row.id ? activeCell.key : null}
+              onCellClick={onCellClick}
+              onNameHover={onNameHover}
+            />
           ))}
+          {end < allRows.length && <SpacerRow height={(allRows.length - end) * rowH} cols={visible.length} />}
         </tbody>
       </table>
       {emptyText && <div className="empty">{emptyText}</div>}

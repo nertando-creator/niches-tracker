@@ -3,6 +3,9 @@
 // из HTTP-статуса, причины из ответа Google и названия метода (слой 1 защиты ключа).
 import { logError, logInfo } from './logger.js'
 
+const RETRY_DELAYS = [600, 1800] // паузы перед повторами при временном сбое, мс
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
 const API_BASE = 'https://www.googleapis.com/youtube/v3'
 const ID_RE = /^UC[\w-]{22}$/
 const HANDLE_RE = /^[\p{L}\p{N}_.\-·]{1,100}$/u
@@ -73,6 +76,13 @@ function httpError(method, status, body) {
   const reasons = [err?.errors?.[0]?.reason, err?.status, ...(err?.details ?? []).map((d) => d?.reason)].filter(Boolean)
   const has = (...r) => r.some((x) => reasons.includes(x))
   const logText = `${method}: HTTP ${status}${reasons.length ? ` (${[...new Set(reasons)].join(', ')})` : ''}`
+  // Фатальные ошибки останавливают всё обновление: квота и всё, что связано с ключом
+  const keyBad = has('keyInvalid', 'API_KEY_INVALID') || (status === 400 && /api key not valid/i.test(String(err?.message)))
+  const fatal =
+    has('quotaExceeded', 'dailyLimitExceeded') ||
+    keyBad ||
+    has('API_KEY_HTTP_REFERRER_BLOCKED', 'ipRefererBlocked', 'API_KEY_SERVICE_BLOCKED', 'accessNotConfigured', 'SERVICE_DISABLED') ||
+    (status === 403 && !has('rateLimitExceeded', 'userRateLimitExceeded') && !reasons.some((r) => /forbidden/i.test(String(r))))
 
   let message
   if (has('quotaExceeded', 'dailyLimitExceeded')) {
@@ -94,42 +104,59 @@ function httpError(method, status, body) {
   } else {
     message = `YouTube вернул ошибку (HTTP ${status}).`
   }
-  return fail(message, logText)
+  const e = fail(message, logText)
+  e.fatal = fatal
+  return e
+}
+
+// Временный сбой: можно повторить (5xx, 429, ограничение частоты)
+function isTransient(status, body) {
+  const reasons = (body?.error?.errors ?? []).map((x) => x?.reason)
+  if (reasons.includes('quotaExceeded') || reasons.includes('dailyLimitExceeded')) return false
+  return status >= 500 || status === 429 || reasons.includes('rateLimitExceeded') || reasons.includes('userRateLimitExceeded')
 }
 
 // method: «ресурс.действие» для логов (channels.list); в адрес идёт только ресурс (/channels).
 // onQuota(1) вызывается, когда YouTube ответил HTTP 200
-async function ytCall(method, params, apiKey, onQuota, { notFoundOk = false } = {}) {
+async function ytCall(method, params, apiKey, onQuota, { notFoundOk = false, retries = 0 } = {}) {
   const qs = new URLSearchParams({ ...params, key: apiKey })
-  let res
-  try {
-    res = await fetch(`${API_BASE}/${method.split('.')[0]}?${qs}`, { referrerPolicy: 'strict-origin-when-cross-origin' })
-  } catch {
-    throw fail('Нет связи с YouTube. Проверь интернет и попробуй ещё раз.', `${method}: сеть недоступна`)
+  const url = `${API_BASE}/${method.split('.')[0]}?${qs}`
+  for (let attempt = 0; ; attempt++) {
+    const again = attempt < retries
+    let res
+    try {
+      res = await fetch(url, { referrerPolicy: 'strict-origin-when-cross-origin' })
+    } catch {
+      if (again) {
+        logInfo('youtube', `${method}: сеть недоступна, повтор ${attempt + 1} из ${retries}`)
+        await sleep(RETRY_DELAYS[Math.min(attempt, RETRY_DELAYS.length - 1)])
+        continue
+      }
+      throw fail('Нет связи с YouTube. Проверь интернет и попробуй ещё раз.', `${method}: сеть недоступна`)
+    }
+    if (notFoundOk && res.status === 404) return null // плейлиста нет: это не сбой, решает вызывающий
+    if (res.ok) onQuota?.(1)
+    let body = null
+    try {
+      body = await res.json()
+    } catch {
+      // ответ не JSON
+    }
+    if (!res.ok) {
+      if (again && isTransient(res.status, body)) {
+        logInfo('youtube', `${method}: временный сбой (HTTP ${res.status}), повтор ${attempt + 1} из ${retries}`)
+        await sleep(RETRY_DELAYS[Math.min(attempt, RETRY_DELAYS.length - 1)])
+        continue
+      }
+      throw httpError(method, res.status, body)
+    }
+    return body ?? {}
   }
-  if (notFoundOk && res.status === 404) return null // плейлиста нет: это не сбой, решает вызывающий
-  if (res.ok) onQuota?.(1)
-  let body = null
-  try {
-    body = await res.json()
-  } catch {
-    // ответ не JSON
-  }
-  if (!res.ok) throw httpError(method, res.status, body)
-  return body ?? {}
 }
 
 // ---------- Канал по @handle или ID ----------
 // parsed: результат parseChannelInput (type handle | id)
-export async function fetchChannel(parsed, apiKey, { onQuota } = {}) {
-  const params = { part: 'snippet,statistics' }
-  if (parsed.type === 'handle') params.forHandle = '@' + parsed.handle
-  else params.id = parsed.id
-
-  const body = await ytCall('channels.list', params, apiKey, onQuota)
-  const item = body.items?.[0]
-  if (!item) throw fail('Канал не найден. Проверь ссылку.', 'channels.list: пустой ответ, канал не найден')
-
+function channelFromItem(item) {
   const sn = item.snippet ?? {}
   const st = item.statistics ?? {}
   const hidden = Boolean(st.hiddenSubscriberCount)
@@ -139,12 +166,28 @@ export async function fetchChannel(parsed, apiKey, { onQuota } = {}) {
     title: sn.title || item.id,
     handle,
     avatarUrl: sn.thumbnails?.default?.url || sn.thumbnails?.medium?.url || null,
-    url: handle?.startsWith('@')
-      ? `https://www.youtube.com/${handle}`
-      : `https://www.youtube.com/channel/${item.id}`,
+    url: handle?.startsWith('@') ? `https://www.youtube.com/${handle}` : `https://www.youtube.com/channel/${item.id}`,
     subscribersHidden: hidden,
     subscribers: hidden || st.subscriberCount == null ? null : Number(st.subscriberCount),
   }
+}
+
+export async function fetchChannel(parsed, apiKey, { onQuota } = {}) {
+  const params = { part: 'snippet,statistics' }
+  if (parsed.type === 'handle') params.forHandle = '@' + parsed.handle
+  else params.id = parsed.id
+
+  const body = await ytCall('channels.list', params, apiKey, onQuota)
+  const item = body.items?.[0]
+  if (!item) throw fail('Канал не найден. Проверь ссылку.', 'channels.list: пустой ответ, канал не найден')
+  return channelFromItem(item)
+}
+
+// Обновление: до 50 каналов за один запрос (1 единица квоты). Возвращает Map: ID канала -> данные.
+// Каналов, которых YouTube не вернул (удалены или заблокированы), в Map нет.
+export async function fetchChannelsBatch(ids, apiKey, { onQuota, retries = 0 } = {}) {
+  const body = await ytCall('channels.list', { part: 'snippet,statistics', id: ids.join(','), maxResults: '50' }, apiKey, onQuota, { retries })
+  return new Map((body.items ?? []).map((it) => [it.id, channelFromItem(it)]))
 }
 
 // ---------- Метрики по длинным видео (плейлист UULF) ----------
@@ -207,12 +250,14 @@ export function computeMetrics(selected, subscribers, subscribersHidden) {
 
 // channel: { youtubeChannelId, subscribers, subscribersHidden }. Только UULF, запасного пути нет.
 // Порядок запросов: первая страница -> videos.list -> (если есть что считать) остальные страницы ради даты первого видео.
-export async function fetchChannelMetrics(channel, apiKey, { onQuota } = {}) {
+// keepFirst = { at, capped }: дата первого видео уже известна, страницы 2-10 не листаем (экономия квоты при обновлении)
+export async function fetchChannelMetrics(channel, apiKey, { onQuota, retries = 0, keepFirst = null } = {}) {
+  const opts = { retries }
   const playlistId = 'UULF' + channel.youtubeChannelId.slice(2)
   const base = { part: 'contentDetails', playlistId, maxResults: '50' }
   const toItem = (it) => ({ id: it.contentDetails?.videoId, publishedAt: it.contentDetails?.videoPublishedAt ?? null })
 
-  const first = await ytCall('playlistItems.list', base, apiKey, onQuota, { notFoundOk: true })
+  const first = await ytCall('playlistItems.list', base, apiKey, onQuota, { notFoundOk: true, retries })
   const firstItems = (first?.items ?? []).map(toItem)
   if (!first || firstItems.length === 0) {
     logInfo('youtube', 'playlistItems.list: у канала нет длинных видео (плейлист UULF не найден или пуст)')
@@ -221,7 +266,7 @@ export async function fetchChannelMetrics(channel, apiKey, { onQuota } = {}) {
 
   // Подробности по видео первой страницы (до 50 за один запрос)
   const ids = firstItems.map((i) => i.id).filter(Boolean)
-  const vBody = await ytCall('videos.list', { part: 'snippet,statistics', id: ids.join(',') }, apiKey, onQuota)
+  const vBody = await ytCall('videos.list', { part: 'snippet,statistics', id: ids.join(',') }, apiKey, onQuota, opts)
   const byId = new Map((vBody.items ?? []).map((v) => [v.id, v]))
   const released = [] // вышедшие длинные видео в порядке плейлиста
   const skipped = new Set() // приватные, удалённые, премьеры и стримы
@@ -243,10 +288,13 @@ export async function fetchChannelMetrics(channel, apiKey, { onQuota } = {}) {
 
   // Дата первого видео: листаем плейлист до 10 страниц (500 видео)
   const dates = firstItems.filter((i) => !skipped.has(i.id) && i.publishedAt).map((i) => i.publishedAt)
+  if (keepFirst?.at) {
+    return { ...computeMetrics(selected, channel.subscribers, channel.subscribersHidden), firstVideoAt: keepFirst.at, firstVideoCapped: Boolean(keepFirst.capped) }
+  }
   let token = first.nextPageToken
   let pages = 1
   while (token && pages < PLAYLIST_PAGES_MAX) {
-    const page = await ytCall('playlistItems.list', { ...base, pageToken: token }, apiKey, onQuota)
+    const page = await ytCall('playlistItems.list', { ...base, pageToken: token }, apiKey, onQuota, opts)
     pages += 1
     for (const it of (page.items ?? []).map(toItem)) if (it.publishedAt) dates.push(it.publishedAt)
     token = page.nextPageToken

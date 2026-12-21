@@ -104,6 +104,7 @@ body.is-resizing * {
 
 /* ---------- Таблица ---------- */
 .table-wrap {
+  overflow-anchor: none; /* окно отрисовки меняет высоту распорок: без этого браузер сам «подкручивает» прокрутку */
   flex: 1;
   min-height: 0;
   overflow: auto;
@@ -246,7 +247,7 @@ body.is-resizing * {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.grid tbody tr:nth-child(odd) td {
+.grid tbody tr.is-odd td {
   background-image: linear-gradient(var(--c-stripe), var(--c-stripe));
 }
 .grid tbody tr:hover td {
@@ -847,4 +848,54 @@ body.is-resizing * {
   font-size: var(--fs-small);
   color: var(--c-muted);
   font-variant-numeric: tabular-nums;
+}
+
+/* ---------- Обновление каналов ---------- */
+.icon-btn:disabled {
+  opacity: var(--o-disabled);
+  cursor: default;
+}
+.icon-btn:disabled:hover {
+  background: var(--c-bg-head);
+  color: var(--c-muted);
+}
+.icon-btn.is-spinning svg {
+  animation: spin var(--spin-duration) linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.footer-left {
+  gap: var(--footer-gap);
+}
+.refresh-progress {
+  font-size: var(--fs-small);
+  font-variant-numeric: tabular-nums;
+  color: var(--c-muted);
+}
+
+/* Канал не найден на YouTube */
+.unavail {
+  flex: none;
+  display: grid;
+  place-items: center;
+  margin-left: var(--unavail-gap);
+  color: var(--c-warn);
+}
+
+/* Предупреждения в «Логах» */
+.logs-dot--warn {
+  background: var(--c-warn);
+}
+.log-row--warn .log-level,
+.log-row--warn .log-text {
+  color: var(--c-warn);
+}
+
+/* Распорка окна отрисовки */
+.grid tbody tr.spacer-row td {
+  padding: 0;
+  border: 0;
 }

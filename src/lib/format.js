@@ -35,6 +35,16 @@ export function calcDelta(subs, prev) {
   return { tone: diff > 0 ? 'up' : 'down', text: sign + formatCount(Math.abs(diff)) + pct }
 }
 
+// Подсказка к дельте: изменение с прошлого обновления и с момента добавления
+export function deltaTip(subs, prev, atAdd) {
+  const a = calcDelta(subs, prev)
+  const b = calcDelta(subs, atAdd)
+  const parts = []
+  if (a) parts.push(`С прошлого обновления: ${a.text}`)
+  if (b) parts.push(`С добавления: ${b.text}`)
+  return parts.length ? parts.join(' · ') : undefined
+}
+
 export function formatDate(value) {
   const d = new Date(value)
   const p = (n) => String(n).padStart(2, '0')

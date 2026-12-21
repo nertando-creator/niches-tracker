@@ -39,6 +39,13 @@ export function useChannels({ apiKey, onQuota }) {
     setRowsState(rowsRef.current)
   }, [])
 
+  // Для обновления: текущие строки и точечная правка строки (остальные строки остаются теми же объектами)
+  const getRows = useCallback(() => rowsRef.current, [])
+  const patchRow = useCallback(
+    (id, patch) => setRows((rs) => rs.map((r) => (r.id === id ? { ...r, ...patch } : r))),
+    [setRows],
+  )
+
   // ---------- Загрузка ----------
   useEffect(() => {
     let alive = true
@@ -226,6 +233,8 @@ export function useChannels({ apiKey, onQuota }) {
     niches: dicts.niches,
     chips: dicts.chips,
     pending,
+    getRows,
+    patchRow,
     addChannel,
     toggleNiche,
     toggleChip,

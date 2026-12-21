@@ -3,11 +3,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import AddChannelModal from './AddChannelModal.jsx'
 import CellPopover from './CellPopover.jsx'
 import ChannelsTable from './ChannelsTable.jsx'
-import { FooterSlot, QuotaCounter, UndoToast } from './FooterBits.jsx'
+import { FooterSlot, QuotaCounter, RefreshProgress, UndoToast } from './FooterBits.jsx'
 import SettingsModal from './SettingsModal.jsx'
 import Toolbar from './Toolbar.jsx'
 import { useChannels } from '../hooks/useChannels.js'
 import { useQuota } from '../hooks/useQuota.js'
+import { useRefresh } from '../hooks/useRefresh.js'
 import { useSettings } from '../hooks/useSettings.js'
 import { toneFor } from '../lib/format.js'
 import { rowMetrics } from '../lib/metrics.js'
@@ -19,25 +20,53 @@ export default function Workspace() {
   const quota = useQuota()
   const data = useChannels({ apiKey: s.youtubeKey, onQuota: quota.add })
   const { rows: channels, niches, chips, deleteRow } = data
+  const refresh = useRefresh({
+    ready: s.ready && data.ready && quota.ready,
+    apiKey: s.youtubeKey,
+    onQuota: quota.add,
+    getRows: data.getRows,
+    patchRow: data.patchRow,
+    lastRefreshAt: s.lastRefreshAt,
+    onRefreshed: s.markRefreshed,
+  })
 
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [addOpen, setAddOpen] = useState(false)
   const [pop, setPop] = useState(null) // { kind, rowId, anchor, rect }
   const hoveredRef = useRef(null)
 
-  // Строки для таблицы: к данным из базы добавляем плашки из справочников
-  const rows = useMemo(
-    () =>
-      channels.map((c) => ({
-        ...c,
-        niches: niches.filter((n) => c.nicheIds.includes(n.id)),
-        chips: chips.filter((n) => c.chipIds.includes(n.id)),
-        hasNote: !!c.note?.trim(),
-        avatarTone: toneFor(c.title),
-        ...rowMetrics(c), // er, viewsSubs, lastUpload, firstVideo и подсказки
-      })),
-    [channels, niches, chips],
-  )
+  // Строки для таблицы: к данным из базы добавляем плашки из справочников.
+  // Подготовленная строка кэшируется по объекту канала: при правке одного канала остальные остаются теми же
+  // объектами, и memo-строки таблицы их не перерисовывают
+  const decor = useRef({ niches: null, chips: null, map: new WeakMap() })
+  const rows = useMemo(() => {
+    const c = decor.current
+    if (c.niches !== niches || c.chips !== chips) {
+      c.niches = niches
+      c.chips = chips
+      c.map = new WeakMap()
+    }
+    return channels.map((ch) => {
+      let d = c.map.get(ch)
+      if (!d) {
+        d = {
+          ...ch,
+          niches: niches.filter((n) => ch.nicheIds.includes(n.id)),
+          chips: chips.filter((n) => ch.chipIds.includes(n.id)),
+          hasNote: !!ch.note?.trim(),
+          avatarTone: toneFor(ch.title),
+          ...rowMetrics(ch), // er, viewsSubs, lastUpload, firstVideo и подсказки
+        }
+        c.map.set(ch, d)
+      }
+      return d
+    })
+  }, [channels, niches, chips])
+
+  const onNameHover = useCallback((id) => {
+    hoveredRef.current = id
+  }, [])
+  const onBodyScroll = useCallback(() => setPop(null), [])
 
   const closePop = useCallback((target) => {
     // Клик по той же ячейке сам переключит поповер в onCellClick
@@ -80,7 +109,14 @@ export default function Workspace() {
 
   return (
     <div className="workspace">
-      <Toolbar onAdd={() => setAddOpen(true)} onOpenSettings={() => setSettingsOpen(true)} />
+      <Toolbar
+        onAdd={() => setAddOpen(true)}
+        onOpenSettings={() => setSettingsOpen(true)}
+        onRefresh={refresh.run}
+        refreshing={refresh.running}
+        refreshLocked={refresh.locked}
+        refreshTitle={refresh.title}
+      />
       <ChannelsTable
         rows={rows}
         columns={s.columns}
@@ -91,8 +127,8 @@ export default function Workspace() {
         onResize={s.setWidth}
         onMove={s.moveColumn}
         onCellClick={onCellClick}
-        onNameHover={(id) => (hoveredRef.current = id)}
-        onBodyScroll={() => setPop(null)}
+        onNameHover={onNameHover}
+        onBodyScroll={onBodyScroll}
       />
       {popRow && (
         <CellPopover
@@ -120,7 +156,10 @@ export default function Workspace() {
         />
       )}
       {addOpen && <AddChannelModal onAdd={data.addChannel} onClose={() => setAddOpen(false)} />}
-      <FooterSlot id="footer-left">{data.pending && <UndoToast onUndo={data.undo} />}</FooterSlot>
+      <FooterSlot id="footer-left">
+        {refresh.running && <RefreshProgress done={refresh.done} total={refresh.total} />}
+        {data.pending && <UndoToast onUndo={data.undo} />}
+      </FooterSlot>
       <FooterSlot id="footer-quota">
         <QuotaCounter units={quota.units} />
       </FooterSlot>

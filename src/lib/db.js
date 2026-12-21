@@ -129,13 +129,14 @@ export async function loadSettings() {
   return run(
     'settings',
     async () => {
-      const { data, error } = await client.from(SETTINGS_TABLE).select('columns_config, delta_visible, youtube_api_key').maybeSingle()
+      const { data, error } = await client.from(SETTINGS_TABLE).select('columns_config, delta_visible, youtube_api_key, last_refresh_at').maybeSingle()
       if (error) throw error
       if (data) {
         return {
           columns: normalizeColumns(data.columns_config),
           deltaVisible: data.delta_visible !== false,
           youtubeKey: data.youtube_api_key || null,
+          lastRefreshAt: data.last_refresh_at ?? null,
           created: false,
         }
       }
@@ -144,7 +145,7 @@ export async function loadSettings() {
         .from(SETTINGS_TABLE)
         .insert({ user_id: currentUserId(), columns_config: columns, delta_visible: true })
       if (ins.error && ins.error.code !== '23505') throw ins.error
-      return { columns, deltaVisible: true, youtubeKey: null, created: true }
+      return { columns, deltaVisible: true, youtubeKey: null, lastRefreshAt: null, created: true }
     },
     'Не удалось загрузить настройки',
   )
@@ -201,6 +202,20 @@ export async function saveYoutubeKey(value) {
 }
 
 // ---------- Справочники ----------
+// Время последнего успешного обновления (для блокировки кнопки и автообновления)
+export async function saveLastRefresh(iso) {
+  return run(
+    'settings',
+    async () => {
+      const { error } = await client
+        .from(SETTINGS_TABLE)
+        .upsert({ user_id: currentUserId(), last_refresh_at: iso, updated_at: new Date().toISOString() }, { onConflict: 'user_id' })
+      if (error) throw error
+    },
+    'Не удалось сохранить время обновления',
+  )
+}
+
 export async function loadDictionaries() {
   return run(
     'data',
@@ -219,7 +234,7 @@ export async function loadDictionaries() {
 
 // ---------- Каналы ----------
 const CHANNEL_FIELDS =
-  'id, youtube_channel_id, title, handle, avatar_url, url, subscribers, subscribers_prev, subscribers_hidden, note, added_at, channel_niches(niche_id), channel_comment_chips(chip_id), channel_metrics(format, er, er_reason, videos_counted, views_subs, last_upload_at, first_video_at, first_video_capped)'
+  'id, youtube_channel_id, title, handle, avatar_url, url, subscribers, subscribers_at_add, subscribers_prev, subscribers_hidden, is_unavailable, note, added_at, channel_niches(niche_id), channel_comment_chips(chip_id), channel_metrics(format, er, er_reason, videos_counted, views_subs, last_upload_at, first_video_at, first_video_capped)'
 
 const num = (v) => (v == null ? null : Number(v))
 
@@ -248,8 +263,10 @@ function mapChannel(r) {
     url: r.url,
     avatarUrl: r.avatar_url,
     subscribers: r.subscribers,
+    subscribersAtAdd: r.subscribers_at_add ?? null,
     subscribersPrev: r.subscribers_prev,
     subscribersHidden: r.subscribers_hidden,
+    isUnavailable: r.is_unavailable === true,
     note: r.note,
     addedAt: r.added_at,
     metrics: mapMetrics(r.channel_metrics),
@@ -295,6 +312,32 @@ export async function insertChannel(ch) {
     if (e?.code !== '23505') logError('channels', `Не удалось сохранить канал: ${describeError(e)}`)
     throw e
   }
+}
+
+// Обновление данных канала. Только update по id: удалённый канал не «воскреснет».
+// Возвращает false, если строки уже нет (канал удалили во время обновления)
+const CHANNEL_COLUMNS = {
+  title: 'title',
+  handle: 'handle',
+  avatarUrl: 'avatar_url',
+  url: 'url',
+  subscribers: 'subscribers',
+  subscribersPrev: 'subscribers_prev',
+  subscribersHidden: 'subscribers_hidden',
+  isUnavailable: 'is_unavailable',
+}
+export async function updateChannel(channelId, patch) {
+  return run(
+    'channels',
+    async () => {
+      const row = {}
+      for (const [k, v] of Object.entries(patch)) if (CHANNEL_COLUMNS[k]) row[CHANNEL_COLUMNS[k]] = v
+      const { data, error } = await client.from('channels').update(row).eq('id', channelId).select('id')
+      if (error) throw error
+      return (data ?? []).length > 0
+    },
+    'Не удалось обновить канал',
+  )
 }
 
 // Метрики канала (format = 'long'): запись или обновление

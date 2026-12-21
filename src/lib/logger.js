@@ -3,13 +3,14 @@ import { useSyncExternalStore } from 'react'
 
 const MAX_ENTRIES = 200
 let entries = []
-let unread = 0
+let unread = 0 // непрочитанные error
+let unreadWarn = 0 // непрочитанные warn
 let seq = 0
-let snapshot = { entries, unread }
+let snapshot = { entries, unread, unreadWarn }
 const listeners = new Set()
 
 function emit() {
-  snapshot = { entries, unread }
+  snapshot = { entries, unread, unreadWarn }
   listeners.forEach((fn) => fn())
 }
 
@@ -37,19 +38,23 @@ export function maskSecrets(text) {
 export function log(level, where, text) {
   entries = [...entries, { id: ++seq, ts: Date.now(), level, where, text: maskSecrets(text) }].slice(-MAX_ENTRIES)
   if (level === 'error') unread += 1
+  else if (level === 'warn') unreadWarn += 1
   emit()
 }
 export const logInfo = (where, text) => log('info', where, text)
+export const logWarn = (where, text) => log('warn', where, text)
 export const logError = (where, text) => log('error', where, text)
 
 export function clearLogs() {
   entries = []
   unread = 0
+  unreadWarn = 0
   emit()
 }
 export function markRead() {
-  if (!unread) return
+  if (!unread && !unreadWarn) return
   unread = 0
+  unreadWarn = 0
   emit()
 }
 

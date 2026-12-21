@@ -14,6 +14,7 @@
   --c-on-accent: #0b1a2e;
   --c-chip: #2d2d2d;
   --c-error: #ff8a8a;
+  --c-warn: #ffe066;
   --c-stripe: rgba(255, 255, 255, 0.011);
   --c-btn-hover: #363636;
   --c-modal: #1e1e1e;
@@ -146,6 +147,10 @@
   --o-soft: 0.5;
   --o-strong: 0.8;
   --ls-label: 0.6px;
+
+  /* Обновление */
+  --spin-duration: 0.9s;
+  --unavail-gap: 6px;
   --z-logs: 20;
   --z-modal: 30;
 }

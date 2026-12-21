@@ -29,3 +29,11 @@ export function QuotaCounter({ units }) {
     </span>
   )
 }
+
+export function RefreshProgress({ done, total }) {
+  return (
+    <span className="refresh-progress" role="status">
+      Обновление {done} / {total}…
+    </span>
+  )
+}

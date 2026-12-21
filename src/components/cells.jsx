@@ -1,6 +1,7 @@
 // Содержимое ячеек таблицы по ключу колонки.
 import { useState } from 'react'
-import { calcDelta, formatCount, formatDate, formatPercent, formatRelative, formatViewsSubs } from '../lib/format.js'
+import { WarnIcon } from './icons.jsx'
+import { calcDelta, deltaTip, formatCount, formatDate, formatPercent, formatRelative, formatViewsSubs } from '../lib/format.js'
 
 const MAX_COMMENT_CHIPS = 3
 const Dash = ({ title }) => (
@@ -53,6 +54,11 @@ const CELLS = {
       <span className="name-text" title={row.title}>
         {row.title}
       </span>
+      {row.isUnavailable && (
+        <span className="unavail" title="Канал не найден на YouTube — возможно, удалён или забанен">
+          <WarnIcon />
+        </span>
+      )}
     </a>
   ),
 
@@ -64,7 +70,11 @@ const CELLS = {
     return (
       <div className="subs">
         <span className="num">{formatCount(row.subscribers)}</span>
-        {delta && <span className={`delta delta--${delta.tone}`}>{delta.text}</span>}
+        {delta && (
+          <span className={`delta delta--${delta.tone}`} title={deltaTip(row.subscribers, row.subscribersPrev, row.subscribersAtAdd)}>
+            {delta.text}
+          </span>
+        )}
       </div>
     )
   },
